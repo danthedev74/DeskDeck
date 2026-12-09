@@ -3260,11 +3260,21 @@ class Engine:
     async def tick_media(self):
         m = await self.plat.media_poll()
         if not m or not (m["title"] or m["artist"]):
+            # Windows' media info drops out for a moment now and then (track change, buffering):
+            # only call it "not playing" once it has been gone for a few seconds
+            if self.media_key is not None:
+                gone = getattr(self, "_media_gone", None)
+                if gone is None:
+                    self._media_gone = gone = time.monotonic()
+                if time.monotonic() - gone < 3.0:
+                    return
+            self._media_gone = None
             if self.media_key is not None or self.media_sent is None:
                 self.media_key = None
                 self.media_sent = {"active": False}
                 await self.hub.send("media", {"active": False})
             return
+        self._media_gone = None
         title, artist, album = m["title"], m["artist"], m["album"]
         if not album and " — " in artist:  # Apple Music packs "Artist — Album"
             artist, album = artist.split(" — ", 1)

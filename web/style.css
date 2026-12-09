@@ -302,7 +302,7 @@ b.c-red{color:var(--pink)}b.c-green{color:#9ae62a}b.c-cyan{color:#1fe0ea}
 .ambient.on{opacity:1;visibility:visible}
 .amb{position:relative;height:100%;display:flex;align-items:center;gap:4.4rem;padding:2.8rem max(5rem,env(safe-area-inset-right)) 2.8rem max(5rem,env(safe-area-inset-left))}
 .amb-art{height:27rem;max-height:76vh;aspect-ratio:1;border-radius:1.5rem;object-fit:cover;flex:none;
-  box-shadow:0 2.4rem 6rem rgba(0,0,0,.5);transform:scale(calc(1 + var(--bass) * .025));transition:transform .12s linear}
+  box-shadow:0 2.4rem 6rem rgba(0,0,0,.5)}
 .amb-txt{min-width:0;flex:1}
 .amb-time{font-size:1.7rem;font-weight:650;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums}
 .amb-title{font-size:3.8rem;font-weight:800;letter-spacing:-.035em;line-height:1.04;margin-top:.5rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

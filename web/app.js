@@ -827,12 +827,23 @@
   });
 
   /* album art + palette */
-  let artUrl;
+  let artUrl, artClearT = null;
   function setArt(url) {
+    const imgs = [$("#np-art"), $("#ccm-art"), $("#amb-art")];
+    if (!url) {
+      // a track change or a hiccup in Windows' media info sends "no art" for a moment: keep the old
+      // art up for a bit instead of blinking, and only clear it if nothing comes back
+      if (artUrl && !artClearT) {
+        artClearT = setTimeout(() => {
+          artClearT = null; artUrl = null;
+          imgs.forEach((i) => { i.classList.remove("ok"); i.removeAttribute("src"); }); islandArt = null; setBackground(null, "none");
+        }, 3000);
+      }
+      return;
+    }
+    clearTimeout(artClearT); artClearT = null;
     if (url === artUrl) return;
     artUrl = url;
-    const imgs = [$("#np-art"), $("#ccm-art"), $("#amb-art")];
-    if (!url) { imgs.forEach((i) => { i.classList.remove("ok"); i.removeAttribute("src"); }); islandArt = null; setBackground(null, "none"); return; }
     const im = new Image();
     im.onload = () => {
       if (artUrl !== url) return;
@@ -2630,14 +2641,8 @@
       if (pid === "music" || ambOn) lyricsTick(p);
     }
     if (ISL.mode !== "hidden") waveTick(t);
-    if (ambOn) document.documentElement.style.setProperty("--bass", AUDIO.bass.toFixed(3));
-
-    bgAcc += dt;
-    if ((pid === "music" || ambOn) && bgAcc >= 1 / 30) {
-      const b = (1 + AUDIO.bass * 0.035).toFixed(4);
-      if (b !== BG.pulse) { BG.pulse = b; $$(".mesh-set.on").forEach((s) => { s.style.transform = `scale(${b})`; }); }
-      bgAcc = 0;
-    }
+    // (no bass pulse on the art or the background: re-scaling those layers every frame made the
+    //  album art flicker on slower phones, and Apple Music doesn't do it either)
     if (pid === "music" && $(".np-r").classList.contains("nolyr")) drawSpec();
     if (pid === "home" && clockStyle === "analog") drawAnalog();
     if (pid === "drive") {
