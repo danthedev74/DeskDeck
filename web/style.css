@@ -1132,3 +1132,11 @@ body[data-page="drive"] .sb-time{opacity:0}
   .f1l-big b{font-size:3.6rem}
 }
 @media (max-height:480px){.np-out{display:none}}
+
+/* backgrounds: only animate the one that's on screen. Two big animated layers at once (music page +
+   ambient screen) was too much for the phone's GPU and made the art and background flicker */
+.mesh .mesh-set>i{animation-play-state:paused}
+body[data-page="music"]:not(.amb-full) #np-bg .mesh-set>i,body.amb-on #amb-bg .mesh-set>i{animation-play-state:running}
+body.amb-full #np-bg{visibility:hidden}
+.mesh-set{transition:opacity 1.5s ease}
+@media (max-height:500px){.mesh-set>i.b3,.mesh-set>i.b4{display:none}}

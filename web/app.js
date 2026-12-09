@@ -1135,8 +1135,14 @@
   let lastTouch = performance.now(), ambOn = false, pausedSince = 0;
   const amb = $("#ambient");
   document.addEventListener("pointerdown", () => { lastTouch = performance.now(); if (ambOn) setAmbient(false); }, { capture: true });
+  let ambFullT = null;
   function setAmbient(on) {
     ambOn = on; amb.classList.toggle("on", on);
+    // only one animated background at a time: the music page's one is hidden behind the ambient screen
+    document.body.classList.toggle("amb-on", on);
+    clearTimeout(ambFullT);
+    if (on) ambFullT = setTimeout(() => document.body.classList.add("amb-full"), 1300);
+    else document.body.classList.remove("amb-full");
     if (on) ambLine(LY.idx >= 0 && LY.lines[LY.idx] ? LY.lines[LY.idx].txt : "");
   }
   function ambLine(txt) {
