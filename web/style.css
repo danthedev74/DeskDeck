@@ -868,7 +868,7 @@ body[data-page="drive"] .sb-time{opacity:0}
 .rm-help p{color:var(--l2);font-size:1.15rem;font-weight:600;line-height:1.4}
 .rm-help code{display:block;margin-top:.3rem;padding:.8rem 1rem;border-radius:1rem;background:var(--card2);color:#fff;font:600 1.02rem ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;user-select:text;-webkit-user-select:text}
 .rm-help p code{display:inline;padding:.15rem .45rem;margin:0}
-.gm-big b.none{color:var(--l3)}
+.gm-big b.none{color:var(--l3);font-size:6rem;letter-spacing:.02em}
 .gm-mode{margin-top:.7rem;font-size:2.6rem;font-weight:800;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--purple)}
 .gm-mode[data-mode="turbo"]{color:#ff6961}.gm-mode[data-mode="balanced"]{color:#4aa3ff}.gm-mode[data-mode="silent"]{color:var(--green)}
 .gm-modes{flex-wrap:nowrap}

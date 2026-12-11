@@ -3484,7 +3484,12 @@ class Engine:
     NOT_GAMES = ("explorer", "chrome", "msedge", "firefox", "brave", "opera", "vlc", "applemusic", "spotify", "code",
                  "powerpnt", "winword", "excel", "obs64", "discord", "steamwebhelper", "steam", "epicgameslauncher",
                  "riotclientservices", "riotclientux", "battle.net", "eadesktop", "mpc-hc64", "potplayermini64",
-                 "teams", "ms-teams", "zoom", "applicationframehost", "systemsettings", "textinputhost", "deskdeck")
+                 "teams", "ms-teams", "zoom", "applicationframehost", "systemsettings", "textinputhost", "deskdeck",
+                 "riot client", "riotclient", "leagueclient", "upc", "ubisoftconnect", "galaxyclient", "rockstarlauncher",
+                 "playnite", "msiafterburner", "rtss", "ghelper", "armourycrate")
+    # launchers, updaters and crash reporters live inside game folders too
+    LAUNCHER_RX = re.compile(r"launcher|crash(handler|report)|updater|installer|setup|uninst|bootstrap|webhelper|cefprocess|"
+                             r"^riot ?client|^leagueclient|^ea ?app|^epic ?games", re.I)
     CALL_APPS = {"teams": "Microsoft Teams", "msteams": "Microsoft Teams", "ms-teams": "Microsoft Teams",
                  "zoom": "Zoom", "discord": "Discord", "slack": "Slack", "webex": "Webex", "ciscocollabhost": "Webex",
                  "skype": "Skype", "whatsapp": "WhatsApp", "chrome": "Google Meet", "msedge": "Browser call",
@@ -3497,10 +3502,13 @@ class Engine:
         games = [g.lower() for g in self.cfg.get("games", [])]
         if stem in games or fg.get("name", "").lower() in games:
             return True
+        if self.LAUNCHER_RX.search(stem) or self.LAUNCHER_RX.search(fg.get("title") or ""):
+            return False
         exe = (fg.get("exe") or "").lower()
-        if any(d in exe for d in self.GAME_DIRS):
-            return True
         gpu = (self.hub.state.get("sys") or {}).get("gpu") or 0
+        if any(d in exe for d in self.GAME_DIRS):
+            # in a game folder: still needs to look like a game (full screen or the GPU working), not a launcher window
+            return bool(fg.get("full")) or gpu >= 25
         return bool(fg.get("full")) and gpu >= 45
 
     async def tick_ctx(self):
@@ -3587,8 +3595,16 @@ class Engine:
         if f and f.get("fps"):
             self._fps_hist = (self._fps_hist + [f["fps"]])[-120:]
         h = self._fps_hist
+        if f is None and (not hasattr(self, "_rtss_chk") or time.monotonic() - self._rtss_chk[0] > 10):
+            up = False
+            if not self.demo:
+                try:
+                    up = any((p.info.get("name") or "").lower() == "rtss.exe" for p in psutil.process_iter(["name"]))
+                except Exception:
+                    up = False
+            self._rtss_chk = (time.monotonic(), up)
         await self.hub.send("game", {
-            "name": g["name"], "rtss": f is not None,
+            "name": g["name"], "rtss": f is not None, "rtssUp": f is not None or self._rtss_chk[1],
             "fps": f and f.get("fps"), "ft": f and f.get("ft"),
             "avg": round(sum(h) / len(h)) if h else None, "min": fps_low(h),
         }, keep=False)
@@ -3671,9 +3687,14 @@ class Engine:
             out[today.isoformat()] = {"Forza Horizon 6": 4980, "Need for Speed™ Unbound": 1500}
             return out
         try:
-            return (json.loads(PLAY_PATH.read_text(encoding="utf-8")) or {}).get("days") or {}
+            days = (json.loads(PLAY_PATH.read_text(encoding="utf-8")) or {}).get("days") or {}
         except Exception:
             return {}
+        # launchers were counted as games before 2.1.4: take that time back out
+        for d in days.values():
+            for n in [n for n in d if self.LAUNCHER_RX.search(n)]:
+                d.pop(n, None)
+        return days
 
     def _play_save(self):
         keep = sorted(self._play)[-120:]

@@ -1917,12 +1917,16 @@
     const g = GAME.d, sy = S.sys || {}, lp = S.laptop || {};
     $("#gm-name").textContent = (g && g.name) || (CTX.game && CTX.game.name) || "No game running";
     const fps = g && g.fps;
-    setTxt($("#gm-fps"), fps ? String(Math.round(fps)) : "—");
+    setTxt($("#gm-fps"), fps ? String(Math.round(fps)) : "--");
     $("#gm-fps").classList.toggle("none", !fps);
     setTxt($("#gm-avg"), g && g.avg ? String(g.avg) : "--");
     setTxt($("#gm-min"), g && g.min ? String(g.min) : "--");
     setTxt($("#gm-ftv"), g && g.ft ? g.ft.toFixed(1) : "--");
-    $("#gm-hint").hidden = !(g && !g.rtss);
+    const hint = $("#gm-hint");
+    hint.hidden = !(g && !g.rtss);
+    if (g && !g.rtss) setTxt(hint, g.rtssUp
+      ? "RivaTuner is running but can't see this game yet. It shows up once the game is drawing (not on launchers or menus some games block)."
+      : "FPS needs RivaTuner Statistics Server running. MSI Afterburner alone isn't enough: open RivaTuner Statistics Server from the Start menu (and turn on Start with Windows in it).");
     $("#gm-fps").style.color = fps ? (fps >= 100 ? "#fff" : fps >= 50 ? "var(--yellow)" : "var(--red)") : "";
     const pts = GAME.ft.slice(-60);
     if (pts.length > 1) {
