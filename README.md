@@ -130,6 +130,7 @@ Restart DeskDeck after editing.
 | `f1_favourite` | Driver id, e.g. `sainz` |
 | `apps`, `macros` | The 6 + 4 Control Center buttons (easier to change by holding a button on the screen). `type` is `app`, `keys`, `text`, `link` or `run` |
 | `lyrics_offset`, `word_lyrics` | Lyric timing in seconds; word-by-word timing from NetEase on/off |
+| `perf_modes` | Which G-Helper modes the Performance buttons show, up to 3 (e.g. `["silent","balanced","c3"]`, `c3` = your first custom mode). Easier: hold the Performance card and pick |
 | `drop_dir` | Where photos and files from the screen are saved (empty = Downloads) |
 | `capture_tool`, `capture_dirs` | `gamebar` or `nvidia` for Clip 30s, and the folders the Captures gallery shows |
 | `discord` | `client_id` and `client_secret` of your Discord app, for voice controls |

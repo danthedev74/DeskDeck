@@ -82,6 +82,7 @@
     tv: `<rect x="2.6" y="4.2" width="18.8" height="12.6" rx="2"/><path d="M8.4 20.2h7.2"/>`,
     plus: `<path d="M12 5v14M5 12h14"/>`,
     checkmark: `<path d="M5 12.6l4.4 4.4L19 7.2"/>`,
+    fan: `<circle cx="12" cy="12" r="1.7"/><path d="M12 10.3c-1-3.4.2-6.6 3-6.8 2.7-.2 3.4 3.4.6 5.4-1 .7-2.2 1.1-3.6 1.4"/><path d="M13.5 12.9c3.4.8 5.6 3.4 4.4 5.9-1.2 2.4-4.6 1.3-4.9-2.2-.1-1.2.1-2.5.5-3.7"/><path d="M10.5 12.9c-2.4 2.6-5.8 3.2-7.3.9-1.5-2.3 1.3-4.6 4.5-3.2 1.1.5 2.1 1.3 2.8 2.3"/>`,
     link: `<path d="M10.2 13.8a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.8 10.2a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>`,
     keyboard: `<rect x="2.4" y="6" width="19.2" height="12" rx="2.2"/><path d="M6.4 9.6h.01M9.5 9.6h.01M12.6 9.6h.01M15.7 9.6h.01M18 9.6h.01M7.6 14.4h8.8"/>`,
     textcursor: `<path d="M5 6.4V5h14v1.4M12 5v14M9.4 19h5.2"/>`,
@@ -480,7 +481,7 @@
     const perf = $("#cc-perf");
     perf.classList.toggle("na", !d.mode);
     $(".mod-t", perf).textContent = d.mode ? "Performance" : "Performance · G-Helper not found";
-    $$("button", perf).forEach((b) => b.classList.toggle("on", b.dataset.mode === d.mode));
+    renderPM(d);
     const sb = $("#sb-bat");
     sb.hidden = d.bat == null;
     if (d.bat != null) {
@@ -1383,8 +1384,9 @@
   }
   Hd.tiles = (m) => { if (S.hello) { S.hello.apps = m.apps; S.hello.macros = m.macros; } buildCC(m); };
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-tl],[data-sys],[data-mode],[data-a]");
+    const t = e.target.closest("[data-tl],[data-sys],[data-pm],[data-a]");
     if (!t) return;
+    if (t.dataset.pm && PM.suppress) { PM.suppress = false; return; }   // the hold just opened the mode picker
     if (t.dataset.tl) {
       if (ED.suppress) { ED.suppress = false; return; }       // the hold just opened the editor
       buzz();
@@ -1398,10 +1400,10 @@
     if (t.dataset.sys) {
       send({ a: "sys", v: t.dataset.sys });
       toast({ shot: "Screenshot saved", snip: "Snip", desk: "Show desktop", lock: "PC locked", gshot: "Capturing…", gclip: "Saving the last 30 seconds…" }[t.dataset.sys] || "Done", "check");
-    } else if (t.dataset.mode) {
+    } else if (t.dataset.pm) {
       if ($("#cc-perf").classList.contains("na")) { toast("G-Helper not found", "xmark", true); return; }
-      $$("#cc-perf button").forEach((b) => b.classList.toggle("on", b === t));
-      send({ a: "mode", v: t.dataset.mode });
+      $$("[data-pm]").forEach((b) => b.classList.toggle("on", b.dataset.pm === t.dataset.pm));
+      send({ a: "mode", v: t.dataset.pm });
     } else if (t.dataset.a === "mic") {
       if (VOL.mic != null) { VOL.mic = !VOL.mic; renderVol(); }
       send({ a: "mic" });
@@ -1484,6 +1486,71 @@
     setTimeout(() => sheetClose("#outsheet"), 420);
   });
   ["#np-out", "#ccm-out"].forEach((s) => $(s).addEventListener("click", (e) => { e.stopPropagation(); openOut(); }));
+
+  /* =========================================================================
+     performance modes: G-Helper's built-in + custom modes, pick 3 (hold the card)
+     ========================================================================= */
+  const PM = { sig: "", modes: [], sel: [], cur: null, t: null, x: 0, y: 0, suppress: false };
+  const PM_BASE = [{ k: "silent", n: "Silent", b: "silent" }, { k: "balanced", n: "Balanced", b: "balanced" }, { k: "turbo", n: "Turbo", b: "turbo" }];
+  const PM_C = { silent: "var(--green)", balanced: "var(--blue)", turbo: "var(--red)" };
+  const pmIcon = (m) => (m.k.startsWith("c") ? (/fan/i.test(m.n) ? "fan" : "gauge") : { silent: "leaf", balanced: "dial", turbo: "flame" }[m.k]);
+  function renderPM(d) {
+    PM.modes = d.modes && d.modes.length ? d.modes : PM_BASE;
+    PM.sel = d.modeSel && d.modeSel.length ? d.modeSel : ["silent", "balanced", "turbo"];
+    PM.cur = d.mode;
+    const list = PM.sel.map((k) => PM.modes.find((m) => m.k === k)).filter(Boolean);
+    const sig = list.map((m) => `${m.k}:${m.n}`).join("|");
+    if (sig !== PM.sig) {
+      PM.sig = sig;
+      const cc = $("#cc-perf");
+      $$("[data-pm]", cc).forEach((b) => b.remove());
+      cc.insertAdjacentHTML("beforeend", list.map((m) => `<button data-pm="${esc(m.k)}"><i data-ic="${pmIcon(m)}"></i><span>${esc(m.n)}</span></button>`).join(""));
+      paintIcons(cc);
+      $("#gm-modes").innerHTML = list.map((m) => `<button data-pm="${esc(m.k)}">${esc(m.n)}</button>`).join("");
+    }
+    $$("[data-pm]").forEach((b) => b.classList.toggle("on", b.dataset.pm === d.mode));
+    if (!$("#pmsheet").hidden) renderPMSheet();
+  }
+  function renderPMSheet() {
+    $("#pm-list").innerHTML = PM.modes.map((m) => {
+      const on = PM.sel.includes(m.k), custom = m.k.startsWith("c");
+      const base = (m.b || "turbo")[0].toUpperCase() + (m.b || "turbo").slice(1);
+      const sub = (custom ? `Custom · based on ${base}` : "Built-in") + (m.k === PM.cur ? " · Active" : "");
+      return `<button class="out-r pm-r${on ? " on" : ""}" data-pmk="${esc(m.k)}" style="--pc:${custom ? "var(--purple)" : PM_C[m.k]}">`
+        + `<span class="out-ic">${svg(pmIcon(m))}</span><span class="out-n"><b>${esc(m.n)}</b><small>${sub}</small></span>`
+        + `<span class="out-ck">${on ? svg("checkmark") : ""}</span></button>`;
+    }).join("");
+  }
+  function openPMSheet() {
+    if (!S.laptop || !S.laptop.mode) { toast("G-Helper not found", "xmark", true); return; }
+    renderPMSheet(); sheetOpen("#pmsheet");
+  }
+  $("#pm-list").addEventListener("click", (e) => {
+    const r = e.target.closest("[data-pmk]"); if (!r) return;
+    const k = r.dataset.pmk; let sel = PM.sel.slice();
+    if (sel.includes(k)) {
+      if (sel.length === 1) { toast("Keep at least one", "xmark", true); return; }
+      sel = sel.filter((x) => x !== k);
+    } else {
+      if (sel.length >= 3) { toast("Up to 3 · untick one first", "xmark", true); return; }
+      sel.push(k);
+    }
+    buzz();
+    PM.sel = PM.modes.map((m) => m.k).filter((x) => sel.includes(x));
+    if (S.laptop) S.laptop.modeSel = PM.sel;
+    renderPM({ ...(S.laptop || {}), modeSel: PM.sel });
+    send({ a: "perfmodes", v: PM.sel });
+  });
+  $("#pm-done").addEventListener("click", () => sheetClose("#pmsheet"));
+  $("#pmsheet").addEventListener("click", (e) => { if (e.target === $("#pmsheet")) sheetClose("#pmsheet"); });
+  document.addEventListener("pointerdown", (e) => {
+    const box = e.target.closest("#cc-perf, .gm-pbox"); PM.suppress = false; if (!box) return;
+    PM.x = e.clientX; PM.y = e.clientY; clearTimeout(PM.t);
+    PM.t = setTimeout(() => { PM.t = null; PM.suppress = true; buzz(25); openPMSheet(); }, 560);
+  });
+  document.addEventListener("pointermove", (e) => { if (PM.t && Math.hypot(e.clientX - PM.x, e.clientY - PM.y) > 10) { clearTimeout(PM.t); PM.t = null; } });
+  ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { clearTimeout(PM.t); PM.t = null; }));
+  document.addEventListener("contextmenu", (e) => { if (e.target.closest("#cc-perf, .gm-pbox")) e.preventDefault(); });
 
   /* =========================================================================
      Control Center button editor
@@ -1958,11 +2025,11 @@
     const fan = (lp.fans || [])[0];
     const MODE_N = { silent: "Silent", balanced: "Balanced", turbo: "Turbo" };
     const mEl = $("#gm-mode");
-    setTxt(mEl, lp.mode === "custom" ? (lp.modeName || "Custom") : MODE_N[lp.mode] || "--");
+    setTxt(mEl, lp.modeName || MODE_N[lp.mode] || "--");
     mEl.dataset.mode = lp.mode || "";
     const watts = (lp.cpuW || 0) + (lp.gpuW || 0);
     setTxt($("#gm-perfsub"), fan ? `Fans ${fan.toLocaleString("en-US")} rpm` : watts ? `Drawing ${Math.round(watts)} W` : "");
-    $$("#gm-modes [data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === lp.mode));
+    $$("#gm-modes [data-pm]").forEach((b) => b.classList.toggle("on", b.dataset.pm === lp.mode));
   }
   Hd.game = (m) => {
     GAME.d = m;
@@ -2051,11 +2118,6 @@
   { const hs = Hd.sys, hl = Hd.laptop;
     Hd.sys = (m) => { hs(m); statHooks.forEach((fn) => fn()); };
     Hd.laptop = (m) => { hl(m); statHooks.forEach((fn) => fn()); }; }
-  $("#gm-modes").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-mode]"); if (!b) return;
-    buzz(); send({ a: "mode", v: b.dataset.mode });
-    $$("#gm-modes [data-mode]").forEach((x) => x.classList.toggle("on", x === b));
-  });
 
   /* =========================================================================
      Overview (tap the page dots) + per-device page list

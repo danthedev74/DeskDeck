@@ -1975,6 +1975,7 @@ class WinPlatform:
         self.media = WinMedia()
         self.media_app = ""
         self.mode_override = (None, 0.0)
+        self.modes, self.mode_name = [], None
         try:
             self.gpu = GpuPdh()
         except Exception as e:
@@ -2271,34 +2272,48 @@ class WinPlatform:
         return await self._io(self._privacy)
 
     # ---- G-Helper performance mode
-    def _mode_get(self):
-        name, until = self.mode_override
-        if name and time.time() < until:
-            return name
+    def _gh_cfg(self):
         p = Path(os.environ.get("APPDATA", "")) / "GHelper" / "config.json"
         if not p.exists():
             return None
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
+            self._gh_last = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
-            return name
-        m = d.get("performance_mode")
-        base = {0: "balanced", 1: "turbo", 2: "silent"}
-        if m in base:
-            return base[m]
-        if isinstance(m, int):
-            self.mode_name = d.get(f"mode_name_{m}") or "Custom"
-            return "custom"
-        return None
+            pass
+        return getattr(self, "_gh_last", None)
+
+    def _mode_get(self):
+        d = self._gh_cfg()
+        if d is None:
+            self.modes, self.mode_name = [], None
+            return None
+        self.modes = gh_modes(d)
+        name, until = self.mode_override
+        cur = name if name and time.time() < until else gh_key(d.get("performance_mode"))
+        self.mode_name = next((m["n"] for m in self.modes if m["k"] == cur), None)
+        return cur
 
     async def mode_get(self):
         return await self._io(self._mode_get)
 
+    def _mode_set(self, key):
+        d = self._gh_cfg()
+        if d is None:
+            return
+        name, until = self.mode_override
+        cur = name if name and time.time() < until else gh_key(d.get("performance_mode"))
+        if key == cur:
+            return
+        plan = gh_plan(d, key, cur)
+        for i, combo in enumerate(plan):
+            if i:
+                time.sleep(0.45)
+            send_keys(combo)
+        if plan:
+            self.mode_override = (key, time.time() + 5)
+
     async def mode_set(self, name):
-        key = {"silent": "f16", "balanced": "f17", "turbo": "f18"}.get(name)
-        if key:
-            await self._io(send_keys, f"ctrl+shift+alt+{key}")
-            self.mode_override = (name, time.time() + 4)
+        await self._io(self._mode_set, name)
 
     # ---- actions
     def _launch(self, cmd):
@@ -2802,10 +2817,12 @@ class DemoPlatform:
         return {"mic": ["Discord"] if 45 < ph < 75 else [], "cam": ["Chrome"] if 60 < ph < 75 else []}
 
     async def mode_get(self):
+        self.modes = gh_modes({"mode_base_3": 1, "mode_name_3": "Turbo Fan"})
+        self.mode_name = next((m["n"] for m in self.modes if m["k"] == self.mode), None)
         return self.mode
 
     async def mode_set(self, name):
-        if name in ("silent", "balanced", "turbo"):
+        if any(m["k"] == name for m in gh_modes({"mode_base_3": 1})):
             self.mode = name
 
     async def launch(self, cmd):
@@ -3210,6 +3227,57 @@ APP_NAMES = {"chrome": "Google Chrome", "msedge": "Microsoft Edge", "firefox": "
              "forzahorizon6": "Forza Horizon 6", "forzahorizon5": "Forza Horizon 5", "taskmgr": "Task Manager"}
 
 
+# ---- G-Helper performance modes (built-in Silent/Balanced/Turbo + the user's custom modes)
+GH_BASE = {2: "silent", 0: "balanced", 1: "turbo"}       # G-Helper's own order
+GH_HOTKEY = {0: 0x80, 1: 0x81, 2: 0x7F, 3: 0x82, 4: 0x83}  # Ctrl+Shift+Alt + F17 / F18 / F16 / F19 / F20
+
+
+def gh_key(m):
+    if m in GH_BASE:
+        return GH_BASE[m]
+    if isinstance(m, int) and 3 <= m < 20:
+        return f"c{m}"
+    return None
+
+
+def gh_num(k):
+    for n, v in GH_BASE.items():
+        if v == k:
+            return n
+    m = re.fullmatch(r"c(\d+)", str(k or ""))
+    return int(m.group(1)) if m else None
+
+
+def gh_modes(d):
+    out = [{"k": v, "n": v.title(), "b": v} for v in GH_BASE.values()]
+    for i in range(3, 20):
+        b = d.get(f"mode_base_{i}")
+        if isinstance(b, int) and b >= 0:
+            out.append({"k": f"c{i}", "n": str(d.get(f"mode_name_{i}") or f"Custom {i - 2}"), "b": GH_BASE.get(b, "turbo")})
+    return out
+
+
+def gh_fkey(d, name, default):
+    v = d.get(name, default)
+    return f"f{v - 0x6F}" if isinstance(v, int) and 0x70 <= v <= 0x87 else None
+
+
+def gh_plan(d, key, cur):
+    """Keys to press to get G-Helper to mode `key`: its direct hotkey, or cycling forward from `cur`."""
+    keys = [m["k"] for m in gh_modes(d)]
+    num = gh_num(key)
+    if num is None or key not in keys:
+        return []
+    if num in GH_HOTKEY:
+        f = gh_fkey(d, f"keybind_profile_{num}", GH_HOTKEY[num])
+        if f:
+            return [f"ctrl+shift+alt+{f}"]
+    f = gh_fkey(d, "keybind_profile", 0x74)
+    if not f or cur not in keys:
+        return []
+    return [f"ctrl+shift+{f}"] * ((keys.index(key) - keys.index(cur)) % len(keys))
+
+
 def fps_low(h):
     """A 'lowest' that ignores loading screens and alt-tab hitches: 5th percentile of the
     samples that are at least a quarter of the median."""
@@ -3447,6 +3515,15 @@ class Engine:
             "down": int((n1.bytes_recv - n0.bytes_recv) / span),
         })
 
+    def mode_sel(self, modes):
+        """The (up to) three performance modes the buttons show."""
+        keys = [m["k"] for m in modes]
+        sel = [k for k in (self.cfg.get("perf_modes") or []) if k in keys][:3]
+        if sel:
+            return sel
+        custom = [k for k in keys if k.startswith("c")]
+        return ["silent", "balanced", custom[0] if custom else "turbo"]
+
     async def tick_laptop(self):
         d = {"bat": None, "plugged": None, "left": None}
         try:
@@ -3462,6 +3539,8 @@ class Engine:
         d.update(await self.plat.laptop_extra())
         d["mode"] = await self.plat.mode_get()
         d["modeName"] = getattr(self.plat, "mode_name", None)
+        d["modes"] = getattr(self.plat, "modes", None) or []
+        d["modeSel"] = self.mode_sel(d["modes"])
         await self.hub.send("laptop", d)
         try:
             running = await self.plat.forza_running()
@@ -5252,6 +5331,14 @@ code{{background:#1c1c1e;padding:2px 6px;border-radius:6px}}</style></head><body
             await P.mode_set(m.get("v"))
             await asyncio.sleep(0.3)
             await self.tick_laptop()
+        elif a == "perfmodes":
+            keys = [x["k"] for x in (getattr(P, "modes", None) or [])]
+            v = m.get("v") if isinstance(m.get("v"), list) else []
+            sel = [k for k in keys if k in v][:3]
+            if sel:
+                self.cfg["perf_modes"] = sel
+                await self._io(self._persist_cfg_key, "perf_modes", sel)
+                await self.tick_laptop()
         elif a == "forza":
             msg = await P.forza(m.get("v"))
             if msg:

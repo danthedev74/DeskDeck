@@ -217,9 +217,9 @@
 
         <div class="mod cc-perf" id="cc-perf">
           <div class="mod-t">Performance</div>
-          <button data-mode="silent"><i data-ic="leaf"></i><span>Silent</span></button>
-          <button data-mode="balanced"><i data-ic="dial"></i><span>Balanced</span></button>
-          <button data-mode="turbo"><i data-ic="flame"></i><span>Turbo</span></button>
+          <button data-pm="silent"><i data-ic="leaf"></i><span>Silent</span></button>
+          <button data-pm="balanced"><i data-ic="dial"></i><span>Balanced</span></button>
+          <button data-pm="turbo"><i data-ic="flame"></i><span>Turbo</span></button>
         </div>
 
         <div class="cc-apps" id="cc-apps"></div>
@@ -413,12 +413,12 @@
           <div class="gp-bars" id="gp-bars"></div>
           <div class="gm-sub gp-week" id="gp-week"></div>
         </div>
-        <div class="w gm-box">
+        <div class="w gm-box gm-pbox">
           <div class="gm-lbl">Performance · G-Helper</div>
           <div class="gm-mode" id="gm-mode">--</div>
           <div class="gm-sub" id="gm-perfsub"></div>
           <div class="gm-modes" id="gm-modes">
-            <button data-mode="silent">Silent</button><button data-mode="balanced">Balanced</button><button data-mode="turbo">Turbo</button>
+            <button data-pm="silent">Silent</button><button data-pm="balanced">Balanced</button><button data-pm="turbo">Turbo</button>
           </div>
         </div>
       </div>
@@ -523,6 +523,15 @@
   <div class="sheet-card out-card">
     <div class="sheet-h"><span></span><b>Audio Output</b><span></span></div>
     <div class="out-list" id="out-list"></div>
+  </div>
+</div>
+
+<!-- which G-Helper modes the Performance buttons show (hold the card) -->
+<div id="pmsheet" class="sheet" hidden>
+  <div class="sheet-card out-card">
+    <div class="sheet-h"><span></span><b>Performance Buttons</b><button class="link strong" id="pm-done">Done</button></div>
+    <div class="pm-sub">Pick up to 3 modes from G-Helper</div>
+    <div class="out-list" id="pm-list"></div>
   </div>
 </div>
 
