@@ -3128,6 +3128,7 @@ class Engine:
         self._radio_qkey = None
         self._radio_fail = 0
         self._radio_flip = False
+        self._radio_ok_at = 0.0
         self.rart: dict = {}
         self.thumbs: dict = {}
 
@@ -4282,15 +4283,21 @@ code{{background:#1c1c1e;padding:2px 6px;border-radius:6px}}</style></head><body
 
     async def tick_radio(self):
         try:
-            st = await self._radio_get("/api/state", 0.8)
-        except Exception:
+            # the radio answers slowly while a game is busy: give it time
+            st = await self._radio_get("/api/state", 2.5)
+        except Exception as e:
             self._radio_fail += 1
-            self._radio_flip = not self._radio_flip
-            if self._radio_fail >= 3 and self._radio_last is not False:
+            # only a refused connection means the radio moved to the other port (8420 <-> 8421);
+            # a slow answer used to flip it to the wrong port and the card fell back to "Not Playing"
+            slow = isinstance(e, (asyncio.TimeoutError, TimeoutError))
+            if not slow and self._radio_fail >= 2:
+                self._radio_flip = not self._radio_flip
+            if self._radio_fail >= 4 and time.monotonic() - self._radio_ok_at > 10 and self._radio_last is not False:
                 self._radio_last = False
                 await self.hub.send("radio", {"on": False})
             return
         self._radio_fail = 0
+        self._radio_ok_at = time.monotonic()
         src = st.get("sources") or {}
         active = src.get("active") or ""
         info = next((x for x in src.get("available", []) if x.get("name") == active), {})
