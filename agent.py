@@ -630,8 +630,8 @@ if IS_WIN:
             full = False
         return {"pid": pid.value, "title": buf.value.strip(), "full": full}
 
-    def rtss_fps(pid: int, exe: str = ""):
-        """Frame rate from RivaTuner Statistics Server's shared memory (installed with MSI Afterburner)."""
+    def rtss_entries():
+        """Every app RivaTuner Statistics Server is hooked into: [(pid, exe name, fps, frame time ms)]."""
         h = _k32.OpenFileMappingW(0x0004, False, "RTSSSharedMemoryV2")
         if not h:
             return None
@@ -641,26 +641,46 @@ if IS_WIN:
                 return None
             try:
                 sig, _ver, esz, aoff, acnt = struct.unpack("<5I", ctypes.string_at(p, 20))
-                if sig != 0x52545353 or not esz or not acnt:  # 'RTSS'
+                if sig != 0x52545353 or not esz:  # 'RTSS'
                     return None
-                want = os.path.basename(exe or "").lower()
+                out = []
                 for i in range(min(acnt, 256)):
                     raw = ctypes.string_at(p + aoff + i * esz, 284)
                     epid = struct.unpack_from("<I", raw, 0)[0]
                     if not epid:
                         continue
                     name = raw[4:264].split(b"\0", 1)[0].decode("mbcs", "ignore")
-                    if epid != pid and not (want and os.path.basename(name).lower() == want):
-                        continue
                     _fl, t0, t1, frames, ftime = struct.unpack_from("<5I", raw, 264)
                     fps = 1000.0 * frames / (t1 - t0) if t1 > t0 and frames else None
                     ft = ftime / 1000.0 if ftime else (1000.0 / fps if fps else None)
-                    return {"fps": round(fps, 1) if fps else None, "ft": round(ft, 2) if ft else None}
-                return None
+                    out.append((epid, os.path.basename(name), round(fps, 1) if fps else None, round(ft, 2) if ft else None))
+                return out
             finally:
                 _k32.UnmapViewOfFile(p)
         finally:
             _k32.CloseHandle(h)
+
+    def rtss_fps(pid: int, exe: str = "", title: str = ""):
+        """Frame rate of the game from RivaTuner. Matches the game's process, any process it started
+        (launch stubs like VALORANT.exe start the real game), or an exe named like the window title."""
+        ents = rtss_entries()
+        if not ents:
+            return None
+        fam = {pid}
+        try:
+            fam |= {c.pid for c in psutil.Process(pid).children(recursive=True)}
+        except Exception:
+            pass
+        want = os.path.basename(exe or "").lower()
+        key = re.sub(r"[^a-z0-9]", "", (title or "").lower())
+        best = None
+        for epid, name, fps, ft in ents:
+            n = name.lower()
+            if epid in fam or (want and n == want):
+                return {"fps": fps, "ft": ft}
+            if best is None and len(key) >= 4 and key in re.sub(r"[^a-z0-9]", "", n):
+                best = {"fps": fps, "ft": ft}
+        return best
 
 # How to recognise each launcher's window. Custom apps can add "match" in config.json,
 # e.g. "match": [{"exe": "Code.exe"}] or [{"cls": "...", "title": "..."}].
@@ -2370,8 +2390,12 @@ class WinPlatform:
     async def kill(self, exes):
         return await self._io(self._kill, [e.lower() for e in exes])
 
-    async def fps(self, pid, exe):
-        return await self._io(rtss_fps, pid, exe)
+    async def fps(self, pid, exe, title=""):
+        return await self._io(rtss_fps, pid, exe, title)
+
+    async def rtss_apps(self):
+        ents = await self._io(rtss_entries) or []
+        return sorted({n for _p, n, f, _t in ents if n})
 
     async def keys(self, combo):
         await self._io(send_keys, combo)
@@ -2649,7 +2673,10 @@ class DemoPlatform:
                     "exe": r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"}
         return {"pid": 1, "title": "DeskDeck", "full": False, "name": "explorer.exe", "exe": r"C:\Windows\explorer.exe"}
 
-    async def fps(self, pid, exe):
+    async def rtss_apps(self):
+        return ["chrome.exe"]
+
+    async def fps(self, pid, exe, title=""):
         if pid != 4242:
             return None
         t = time.time()
@@ -3588,7 +3615,7 @@ class Engine:
         if not g or not self.hub.clients:
             return
         try:
-            f = await self.plat.fps(g["pid"], g["exe"])
+            f = await self.plat.fps(g["pid"], g["exe"], g.get("title") or g["name"])
         except Exception as e:
             log.debug("fps: %s", e)
             f = None
@@ -3602,9 +3629,18 @@ class Engine:
                     up = any((p.info.get("name") or "").lower() == "rtss.exe" for p in psutil.process_iter(["name"]))
                 except Exception:
                     up = False
-            self._rtss_chk = (time.monotonic(), up)
+            apps = []
+            if up or self.demo:
+                try:
+                    apps = [a for a in await self.plat.rtss_apps() if a.lower() not in ("rtss.exe",)]
+                except Exception:
+                    apps = []
+                if apps:
+                    log.info("RivaTuner can't find %s; it is hooked into: %s", g["name"], ", ".join(apps[:8]))
+            self._rtss_chk = (time.monotonic(), up, apps)
         await self.hub.send("game", {
             "name": g["name"], "rtss": f is not None, "rtssUp": f is not None or self._rtss_chk[1],
+            "rtssApps": [] if f is not None else self._rtss_chk[2][:4],
             "fps": f and f.get("fps"), "ft": f and f.get("ft"),
             "avg": round(sum(h) / len(h)) if h else None, "min": fps_low(h),
         }, keep=False)

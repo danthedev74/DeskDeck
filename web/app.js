@@ -1924,8 +1924,11 @@
     setTxt($("#gm-ftv"), g && g.ft ? g.ft.toFixed(1) : "--");
     const hint = $("#gm-hint");
     hint.hidden = !(g && !g.rtss);
+    const seen = (g && g.rtssApps || []).map((a) => a.replace(/\.exe$/i, "")).join(", ");
     if (g && !g.rtss) setTxt(hint, g.rtssUp
-      ? "RivaTuner is running but can't see this game yet. It shows up once the game is drawing (not on launchers or menus some games block)."
+      ? (seen
+        ? `RivaTuner is running, but it's only hooked into ${seen}, not ${g.name}. The game's anti-cheat may be blocking it: in RivaTuner, add the game, set Application detection level to Low and turn on Stealth mode, then restart the game.`
+        : "RivaTuner is running but can't see this game yet. It shows up once the game is drawing (not on launchers or menus some games block).")
       : "FPS needs RivaTuner Statistics Server running. MSI Afterburner alone isn't enough: open RivaTuner Statistics Server from the Start menu (and turn on Start with Windows in it).");
     $("#gm-fps").style.color = fps ? (fps >= 100 ? "#fff" : fps >= 50 ? "var(--yellow)" : "var(--red)") : "";
     const pts = GAME.ft.slice(-60);
