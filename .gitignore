@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 playtime.json
 discord.json
+tools/

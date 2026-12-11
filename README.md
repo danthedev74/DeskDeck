@@ -108,6 +108,10 @@ Actions:
 
 Discord only lets your own app read voice channels, so it takes two minutes once: make an application at [discord.com/developers/applications](https://discord.com/developers/applications), copy its **Client ID** and **Client Secret** from **OAuth2**, add `http://localhost` under **Redirects**, then tap **Connect Discord voice** on the Meeting page (or put them in `config.json` under `discord`). Discord asks you to **Authorize** once.
 
+### FPS (PresentMon)
+
+The Gaming page reads FPS with [PresentMon](https://github.com/GameTechDev/PresentMon), which watches Windows' own graphics events instead of hooking into the game, so it also works in anti-cheat games like Valorant where RivaTuner is blocked. Put the console app at `tools/PresentMon.exe` and add your account to the **Performance Log Users** group once (then sign out and in). RivaTuner Statistics Server is still used as a fallback.
+
 ### Game clips
 
 **Clip 30s** uses Xbox Game Bar (turn on *Settings → Gaming → Captures → Record what happened*) or NVIDIA Instant Replay; switch between them at the top of the Captures gallery.

@@ -32,6 +32,8 @@ import struct
 import subprocess
 import threading
 import time
+import csv
+import collections
 import urllib.parse
 import warnings
 import zlib
@@ -89,6 +91,8 @@ DEFAULT_CONFIG = {
     "discord": {"client_id": "", "client_secret": ""},
     # F1 Live: connect to the F1 live timing feed around sessions (timing, tyres, race control; no login)
     "f1_live": True,
+    # FPS from PresentMon (Windows graphics events, works with anti-cheat games); RivaTuner is the fallback
+    "presentmon": True,
     # word-by-word lyric timing from NetEase Cloud Music when it has the song (falls back to LRCLIB lines)
     "word_lyrics": True,
     # Forza Horizon Data Out: set the game's Data Out port to "listen".
@@ -1125,6 +1129,196 @@ class DemoF1Live(F1Live):
                   "RaceControlMessages": {"Messages": rc[-8:]}}
             await self.eng.hub.send("f1live", f1_payload(st))
             await asyncio.sleep(2)
+
+
+# --------------------------------------------------------------------------------------
+# PresentMon: FPS from Windows' own graphics events (ETW). Nothing is injected into the game,
+# so it works with anti-cheat games (Valorant / Vanguard) where RivaTuner is blocked.
+# --------------------------------------------------------------------------------------
+PM_SESSION = "DeskDeck_PM"
+
+
+def presentmon_exe():
+    cands = [ROOT / "tools" / "PresentMon.exe"]
+    cands += sorted((ROOT / "tools").glob("PresentMon*.exe"), reverse=True)
+    la = os.environ.get("LOCALAPPDATA")
+    if la:
+        cands += sorted(Path(la, "Microsoft", "WinGet", "Packages").glob("Intel.PresentMon.Console*/PresentMon*.exe"), reverse=True)
+        cands += sorted(Path(la, "Microsoft", "WinGet", "Links").glob("PresentMon*.exe"), reverse=True)
+    for c in cands:
+        try:
+            if c.is_file():
+                return str(c)
+        except OSError:
+            pass
+    return shutil.which("PresentMon") or shutil.which("presentmon")
+
+
+class PresentMonFPS:
+    """Runs PresentMon (all processes) while a game is being played and keeps the recent frame times per process."""
+
+    def __init__(self):
+        self.proc = None
+        self.reader = None
+        self.status = "off"           # off | missing | starting | ok | denied | error
+        self.frames: dict = {}        # pid -> deque of frame times (ms)
+        self.names: dict = {}         # pid -> exe name
+        self.seen: dict = {}          # pid -> monotonic time of the last frame
+        self._tries = 0
+        self._next_try = 0.0
+        self._argsets = None
+
+    @staticmethod
+    def cleanup_strays():
+        for p in psutil.process_iter(["name", "cmdline"]):
+            try:
+                if (p.info.get("name") or "").lower().startswith("presentmon") and PM_SESSION in " ".join(p.info.get("cmdline") or []):
+                    p.kill()
+            except Exception:
+                pass
+
+    async def ensure(self, want: bool):
+        if not want:
+            await self.stop()
+            return
+        if self.proc and self.proc.returncode is None:
+            return
+        if time.monotonic() < self._next_try:
+            return
+        exe = presentmon_exe()
+        if not exe:
+            self.status = "missing"
+            self._next_try = time.monotonic() + 30
+            return
+        # 2.x uses --options; 1.x used -options. Try the new style first.
+        if self._argsets is None:
+            self._argsets = [
+                ["--output_stdout", "--stop_existing_session", "--session_name", PM_SESSION],
+                ["-output_stdout", "-stop_existing_session", "-session_name", PM_SESSION],
+            ]
+        args = self._argsets[self._tries % len(self._argsets)]
+        self.status = "starting"
+        try:
+            self.proc = await asyncio.create_subprocess_exec(
+                exe, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                creationflags=0x08000000 if IS_WIN else 0)
+        except Exception as e:
+            log.info("PresentMon: can't start %s: %s", exe, e)
+            self.status, self._next_try = "error", time.monotonic() + 60
+            return
+        self.reader = asyncio.create_task(self._read(self.proc, args))
+
+    async def _read(self, proc, args):
+        hdr, idx, err_task = None, {}, asyncio.create_task(proc.stderr.read())
+        got = False
+        try:
+            while True:
+                line = await proc.stdout.readline()
+                if not line:
+                    break
+                s = line.decode("utf-8", "replace").strip()
+                if not s:
+                    continue
+                if hdr is None:
+                    if "Application" not in s or "," not in s:
+                        continue
+                    hdr = next(csv.reader([s]))
+                    idx = {h.strip(): i for i, h in enumerate(hdr)}
+                    self._ft_col = next((idx[c] for c in ("FrameTime", "MsBetweenPresents", "msBetweenPresents") if c in idx), None)
+                    self._pid_col = idx.get("ProcessID")
+                    self._app_col = idx.get("Application")
+                    if self._ft_col is None or self._pid_col is None:
+                        log.info("PresentMon: unexpected columns: %s", s[:200])
+                        break
+                    continue
+                row = next(csv.reader([s]))
+                try:
+                    pid = int(row[self._pid_col])
+                    ft = float(row[self._ft_col])
+                except (ValueError, IndexError):
+                    continue
+                if not 0.05 < ft < 1000:
+                    continue
+                if not got:
+                    got, self.status, self._tries = True, "ok", 0
+                    log.info("PresentMon: reading frame times")
+                dq = self.frames.get(pid)
+                if dq is None:
+                    dq = self.frames[pid] = collections.deque(maxlen=3000)
+                    if self._app_col is not None and self._app_col < len(row):
+                        self.names[pid] = row[self._app_col]
+                dq.append(ft)
+                self.seen[pid] = time.monotonic()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.info("PresentMon read: %s", e)
+        try:
+            err = (await asyncio.wait_for(err_task, 3)).decode("utf-8", "replace")
+        except Exception:
+            err = ""
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        if not got:
+            low = err.lower()
+            if "access denied" in low or "access is denied" in low or "performance log users" in low:
+                self.status = "denied"
+                self._next_try = time.monotonic() + 60
+            else:
+                self._tries += 1
+                self.status = "error"
+                self._next_try = time.monotonic() + (2 if self._tries < 2 else 60)
+            log.info("PresentMon stopped (%s): %s", " ".join(args[:1]), err.strip()[:300])
+        else:
+            self._next_try = time.monotonic() + 5
+
+    def fps_for(self, pids: set, title: str = ""):
+        now = time.monotonic()
+        key = re.sub(r"[^a-z0-9]", "", (title or "").lower())
+        cands = []
+        for pid, t in self.seen.items():
+            if now - t > 2.5:
+                continue
+            name = re.sub(r"[^a-z0-9]", "", (self.names.get(pid) or "").lower())
+            if pid in pids or (len(key) >= 4 and key in name):
+                cands.append((pid in pids, len(self.frames.get(pid) or ()), pid))
+        if not cands:
+            return None
+        best = max(cands)[2]          # the game's own process first, then the busiest match
+        dq, total, n = self.frames[best], 0.0, 0
+        for ft in reversed(dq):            # about the last second of frames
+            total += ft
+            n += 1
+            if total >= 1000:
+                break
+        if not n:
+            return None
+        avg = total / n
+        # forget processes that stopped drawing
+        for pid in [p for p, t in self.seen.items() if now - t > 30]:
+            self.seen.pop(pid, None)
+            self.frames.pop(pid, None)
+            self.names.pop(pid, None)
+        return {"fps": round(1000.0 / avg, 1), "ft": round(avg, 2)}
+
+    async def stop(self):
+        if self.reader:
+            self.reader.cancel()
+            self.reader = None
+        if self.proc and self.proc.returncode is None:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+        self.proc = None
+        if self.status in ("ok", "starting"):
+            self.status = "off"
+        self.frames.clear()
+        self.seen.clear()
+        self.names.clear()
 
 
 class DiscordRPC:
@@ -3105,6 +3299,8 @@ class Engine:
         self._thumbs: dict = {}
         self.discord = DemoDiscord(self) if demo else (DiscordRPC(self) if IS_WIN else None)
         self.f1live = None
+        self.pm = PresentMonFPS() if IS_WIN and not demo and cfg.get("presentmon", True) else None
+        self._fam = (0, 0.0, set())
         self._meet_since = None
         self._call_title = None
         self._rules_at = 0.0
@@ -3172,6 +3368,8 @@ class Engine:
         ]
         if self.discord:
             self.tasks.append(asyncio.create_task(self.discord.run()))
+        if self.pm:
+            await self._io(PresentMonFPS.cleanup_strays)
         if not self.demo or self.cfg.get("_demo_f1"):
             self.f1live = DemoF1Live(self) if self.demo else F1Live(self)
             self.tasks.append(asyncio.create_task(self.f1live.run()))
@@ -3189,6 +3387,8 @@ class Engine:
             self.tasks.append(asyncio.create_task(self._forever(self.tick_cars, 6 * 3600)))
 
     async def stop(self, app):
+        if self.pm:
+            await self.pm.stop()
         for t in self.tasks:
             t.cancel()
         if self.http:
@@ -3610,15 +3810,35 @@ class Engine:
             self._ctx_last = ctx
             await self.hub.send("ctx", ctx)
 
+    def _family(self, pid):
+        """The game's process and everything it started (launch stubs start the real game)."""
+        if self._fam[0] == pid and time.monotonic() - self._fam[1] < 5:
+            return self._fam[2]
+        fam = {pid}
+        try:
+            fam |= {c.pid for c in psutil.Process(pid).children(recursive=True)}
+        except Exception:
+            pass
+        self._fam = (pid, time.monotonic(), fam)
+        return fam
+
     async def tick_game(self):
         g = self._game
+        if self.pm:
+            await self.pm.ensure(bool(g) and bool(self.hub.clients))
         if not g or not self.hub.clients:
             return
-        try:
-            f = await self.plat.fps(g["pid"], g["exe"], g.get("title") or g["name"])
-        except Exception as e:
-            log.debug("fps: %s", e)
-            f = None
+        f, src = None, None
+        if self.pm and self.pm.status == "ok":
+            f = self.pm.fps_for(await self._io(self._family, g["pid"]), g.get("title") or g["name"])
+            src = "pm" if f else None
+        if not f:
+            try:
+                f = await self.plat.fps(g["pid"], g["exe"], g.get("title") or g["name"])
+                src = "rtss" if f is not None else None
+            except Exception as e:
+                log.debug("fps: %s", e)
+                f = None
         if f and f.get("fps"):
             self._fps_hist = (self._fps_hist + [f["fps"]])[-120:]
         h = self._fps_hist
@@ -3641,6 +3861,7 @@ class Engine:
         await self.hub.send("game", {
             "name": g["name"], "rtss": f is not None, "rtssUp": f is not None or self._rtss_chk[1],
             "rtssApps": [] if f is not None else self._rtss_chk[2][:4],
+            "src": src, "pm": self.pm.status if self.pm else None,
             "fps": f and f.get("fps"), "ft": f and f.get("ft"),
             "avg": round(sum(h) / len(h)) if h else None, "min": fps_low(h),
         }, keep=False)

@@ -1917,15 +1917,19 @@
     const g = GAME.d, sy = S.sys || {}, lp = S.laptop || {};
     $("#gm-name").textContent = (g && g.name) || (CTX.game && CTX.game.name) || "No game running";
     const fps = g && g.fps;
-    setTxt($("#gm-fps"), fps ? String(Math.round(fps)) : "--");
+    setTxt($("#gm-fps"), fps ? String(Math.round(fps)) : "No FPS");
     $("#gm-fps").classList.toggle("none", !fps);
+    $("#gm-fps").parentNode.classList.toggle("empty", !fps);
     setTxt($("#gm-avg"), g && g.avg ? String(g.avg) : "--");
     setTxt($("#gm-min"), g && g.min ? String(g.min) : "--");
     setTxt($("#gm-ftv"), g && g.ft ? g.ft.toFixed(1) : "--");
     const hint = $("#gm-hint");
-    hint.hidden = !(g && !g.rtss);
+    hint.hidden = !(g && !fps);
     const seen = (g && g.rtssApps || []).map((a) => a.replace(/\.exe$/i, "")).join(", ");
-    if (g && !g.rtss) setTxt(hint, g.rtssUp
+    if (g && !fps && g.pm === "ok") setTxt(hint, `Waiting for frames from ${g.name}…`);
+    else if (g && !fps && g.pm === "missing") setTxt(hint, "To see FPS in every game, even ones with anti-cheat like Valorant, run the PresentMon setup once (no RivaTuner needed).");
+    else if (g && !fps && g.pm === "denied") setTxt(hint, "PresentMon is there but Windows blocked it. Your account needs to be in the Performance Log Users group (the PresentMon setup does this), then sign out and back in.");
+    else if (g && !fps) setTxt(hint, g.rtssUp
       ? (seen
         ? `RivaTuner is running, but it's only hooked into ${seen}, not ${g.name}. The game's anti-cheat may be blocking it: in RivaTuner, add the game, set Application detection level to Low and turn on Stealth mode, then restart the game.`
         : "RivaTuner is running but can't see this game yet. It shows up once the game is drawing (not on launchers or menus some games block).")
